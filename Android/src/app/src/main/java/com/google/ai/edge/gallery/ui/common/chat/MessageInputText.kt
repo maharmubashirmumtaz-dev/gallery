@@ -71,6 +71,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -127,6 +128,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -707,6 +709,31 @@ fun MessageInputText(
                   scrollState = textFieldScrollState,
                   outputTransformation = outputTransformation,
                   enabled = inputEnabled,
+                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                  onKeyboardAction = {
+                    if (
+                      !inProgress &&
+                        !isResettingSession &&
+                        !isContextLimitReached &&
+                        (curMessage.isNotBlank() ||
+                          pickedAudioClips.isNotEmpty() ||
+                          pickedTextFiles.isNotEmpty())
+                    ) {
+                      val message = curMessage.trim()
+                      onSendMessage(
+                        createMessagesToSend(
+                          pickedImages = pickedImages,
+                          audioClips = pickedAudioClips,
+                          textFiles = pickedTextFiles,
+                          text = message,
+                          availableSkills = availableSkills,
+                        )
+                      )
+                      pickedImages = emptyList()
+                      pickedAudioClips = emptyList()
+                      pickedTextFiles = emptyList()
+                    }
+                  },
                   textStyle =
                     bodyLargeNarrow.copy(
                       color =
