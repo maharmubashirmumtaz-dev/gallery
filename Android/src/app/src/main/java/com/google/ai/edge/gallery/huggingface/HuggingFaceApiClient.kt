@@ -26,6 +26,7 @@ import com.google.ai.edge.gallery.proto.hfModelItemProto
 import com.google.ai.edge.gallery.proto.hfSiblingProto
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.ai.edge.gallery.skills.openPublicRemoteConnection
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -226,8 +227,7 @@ constructor(@IoDispatcher private val ioDispatcher: CoroutineDispatcher) {
     urlString: String,
     accessToken: String? = null,
   ): HttpURLConnection {
-    val url = URL(urlString)
-    val connection = url.openConnection() as HttpURLConnection
+    val connection = openPublicRemoteConnection(urlString)
     connection.requestMethod = "GET"
     connection.setRequestProperty("User-Agent", USER_AGENT)
     if (!accessToken.isNullOrEmpty()) {

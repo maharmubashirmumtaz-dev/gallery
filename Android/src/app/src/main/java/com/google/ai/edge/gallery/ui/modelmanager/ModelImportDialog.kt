@@ -82,6 +82,7 @@ import com.google.ai.edge.gallery.ui.common.ConfigEditorsPanel
 import com.google.ai.edge.gallery.ui.common.ensureValidFileName
 import com.google.ai.edge.gallery.ui.common.humanReadableSize
 import com.google.ai.edge.gallery.ui.common.isHttpOrHttps
+import com.google.ai.edge.gallery.skills.openPublicRemoteConnection
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -567,9 +568,8 @@ private suspend fun fetchHuggingFaceFileSize(
 
 /** Fetches the file size from a generic, non-Hugging-Face HTTP URL via Range GET. */
 private suspend fun fetchHttpFileSize(urlStr: String): Long {
-  val url = runCatching { URL(urlStr) }.getOrNull() ?: return 0L
   val connection =
-    runCatching { url.openConnection() as HttpURLConnection }.getOrNull() ?: return 0L
+    runCatching { openPublicRemoteConnection(urlStr) }.getOrNull() ?: return 0L
   connection.requestMethod = "GET"
 
   // Request only the first 1 byte (bytes=0-0) to inspect file headers without downloading the

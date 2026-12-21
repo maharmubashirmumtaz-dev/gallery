@@ -28,6 +28,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.google.ai.edge.gallery.skills.fetchRemoteBytes
+import com.google.ai.edge.gallery.skills.validatePublicRemoteUrl
+import java.net.URI
 
 class GalleryFcmMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -71,9 +74,25 @@ class GalleryFcmMessagingService : FirebaseMessagingService() {
     imageUrl: android.net.Uri?,
     deeplink: String? = null,
   ) {
+    val safeDeeplink =
+      deeplink?.takeIf { link ->
+        try {
+          val uri = URI(link)
+          when (uri.scheme?.lowercase()) {
+            "https" -> {
+              uri.userInfo.isNullOrBlank() && validatePublicRemoteUrl(link).host.isNotBlank()
+            }
+            "com.google.ai.edge.gallery" -> uri.host.isNotBlank()
+            else -> false
+          }
+        } catch (e: Exception) {
+          Log.w(TAG, "Blocked unsafe notification deeplink", e)
+          false
+        }
+      }
     val intent =
-      if (!deeplink.isNullOrEmpty()) {
-        Intent(Intent.ACTION_VIEW, deeplink.toUri()).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+      if (!safeDeeplink.isNullOrEmpty()) {
+        Intent(Intent.ACTION_VIEW, safeDeeplink.toUri()).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
       } else {
         Intent(this, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP) }
       }
@@ -100,11 +119,13 @@ class GalleryFcmMessagingService : FirebaseMessagingService() {
 
     if (imageUrl != null) {
       try {
-        val url = java.net.URL(imageUrl.toString())
-        val connection = url.openConnection()
-        connection.connectTimeout = 5000
-        connection.readTimeout = 5000
-        val bitmap = android.graphics.BitmapFactory.decodeStream(connection.getInputStream())
+        val imageBytes = fetchRemoteBytes(imageUrl.toString())
+        val bitmap =
+          android.graphics.BitmapFactory.decodeByteArray(
+            imageBytes,
+            0,
+            imageBytes.size,
+          )
         if (bitmap != null) {
           notificationBuilder.setLargeIcon(bitmap)
           notificationBuilder.setStyle(

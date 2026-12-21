@@ -37,8 +37,18 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
-import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.Inet6Address
+import java.net.URI
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import java.security.MessageDigest
 import java.util.IdentityHashMap
 import java.util.UUID
@@ -63,6 +73,226 @@ import kotlinx.coroutines.withContext
 private const val TAG = "AGSkillManager"
 
 private const val SKILL_ALLOWLIST_URL = ""
+private const val REMOTE_FETCH_CONNECT_TIMEOUT_MS = 10_000
+private const val REMOTE_FETCH_READ_TIMEOUT_MS = 15_000
+private const val MAX_REMOTE_REDIRECTS = 5
+
+internal fun isPublicRemoteAddress(address: InetAddress): Boolean {
+  if (
+    address.isAnyLocalAddress ||
+      address.isLoopbackAddress ||
+      address.isLinkLocalAddress ||
+      address.isSiteLocalAddress ||
+      address.isMulticastAddress
+  ) {
+    return false
+  }
+
+  val bytes = address.address
+  if (address is Inet4Address || (address is Inet6Address && bytes.size == 16)) {
+    val ipv4 =
+      if (address is Inet4Address) {
+        bytes
+      } else if (
+        bytes.copyOfRange(0, 10).all { it.toInt() == 0 } &&
+          bytes[10].toInt() == 0xff.toByte().toInt() &&
+          bytes[11].toInt() == 0xff.toByte().toInt()
+      ) {
+        bytes.copyOfRange(12, 16)
+      } else {
+        null
+      }
+    if (ipv4 != null) {
+      val a = ipv4[0].toInt() and 0xff
+      val b = ipv4[1].toInt() and 0xff
+      val c = ipv4[2].toInt() and 0xff
+      return !(
+        a == 0 ||
+          a == 10 ||
+          a == 127 ||
+          (a == 100 && b in 64..127) ||
+          (a == 169 && b == 254) ||
+          (a == 172 && b in 16..31) ||
+          (a == 192 && b == 168) ||
+          (a == 192 && b == 0 && c == 0) ||
+          (a == 192 && b == 0 && c == 2) ||
+          (a == 198 && b == 18) ||
+          (a == 198 && b == 51 && c == 100) ||
+          (a == 203 && b == 0 && c == 113) ||
+          a in 224..255
+      )
+    }
+  }
+  if (address is Inet6Address) {
+    val b0 = bytes[0].toInt() and 0xff
+    val b1 = bytes[1].toInt() and 0xff
+    return !(
+      (b0 == 0 && bytes.drop(1).all { it == 0.toByte() }) ||
+        (b0 == 0 && b1 == 0 && bytes[15].toInt() == 1) ||
+        (b0 and 0xfe == 0xfc) ||
+        (b0 and 0xc0 == 0x80) ||
+        (b0 == 0x20 && b1 == 0x01 && bytes[2].toInt() and 0xff == 0x0d && bytes[3].toInt() and 0xff == 0xb8)
+    )
+  }
+  return true
+}
+
+internal fun validatePublicRemoteUrl(rawUrl: String): URL {
+  val parsed =
+    try {
+      URL(rawUrl)
+    } catch (e: Exception) {
+      throw IllegalArgumentException("Invalid remote URL.", e)
+    }
+  require(parsed.protocol.equals("https", ignoreCase = true)) { "Remote URLs must use HTTPS." }
+  require(parsed.host.isNotBlank()) { "Remote URL must include a host." }
+  require(parsed.userInfo.isNullOrBlank()) { "Remote URLs must not include credentials." }
+
+  val addresses =
+    try {
+      InetAddress.getAllByName(parsed.host)
+    } catch (e: Exception) {
+      throw IOException("Could not resolve remote host '${parsed.host}'.", e)
+    }
+  require(addresses.isNotEmpty()) { "Remote host '${parsed.host}' did not resolve." }
+  require(addresses.all(::isPublicRemoteAddress)) {
+    "Remote host '${parsed.host}' resolves to a non-public network address."
+  }
+  return parsed
+}
+
+private data class PinnedPublicUrl(
+  val originalUrl: URL,
+  val pinnedAddress: InetAddress,
+)
+
+private class PinnedHttpsSocketFactory(
+  private val originalHost: String,
+  private val pinnedAddress: InetAddress,
+) : SSLSocketFactory() {
+  private val delegate = SSLContext.getDefault().socketFactory
+
+  private fun configure(socket: java.net.Socket): java.net.Socket =
+    (socket as? SSLSocket)?.apply {
+      sslParameters =
+        sslParameters.apply {
+          serverNames = listOf(SNIHostName(originalHost))
+        }
+    } ?: socket
+
+  override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+  override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+
+  override fun createSocket(): java.net.Socket =
+    configure(delegate.createSocket(pinnedAddress, 443))
+
+  override fun createSocket(host: String, port: Int): java.net.Socket =
+    configure(delegate.createSocket(pinnedAddress, port))
+
+  override fun createSocket(address: InetAddress, port: Int): java.net.Socket =
+    configure(delegate.createSocket(pinnedAddress, port))
+
+  override fun createSocket(
+    host: String,
+    port: Int,
+    localAddress: InetAddress,
+    localPort: Int,
+  ): java.net.Socket =
+    configure(delegate.createSocket(pinnedAddress, port, localAddress, localPort))
+
+  override fun createSocket(
+    address: InetAddress,
+    port: Int,
+    localAddress: InetAddress,
+    localPort: Int,
+  ): java.net.Socket =
+    configure(delegate.createSocket(pinnedAddress, port, localAddress, localPort))
+
+  override fun createSocket(
+    socket: java.net.Socket,
+    host: String,
+    port: Int,
+    autoClose: Boolean,
+  ): java.net.Socket =
+    configure(delegate.createSocket(socket, pinnedAddress.hostAddress, port, autoClose))
+}
+
+private fun pinPublicRemoteUrl(rawUrl: String): PinnedPublicUrl {
+  val originalUrl = validatePublicRemoteUrl(rawUrl)
+  val addresses =
+    try {
+      InetAddress.getAllByName(originalUrl.host)
+    } catch (e: Exception) {
+      throw IOException("Could not resolve remote host '${originalUrl.host}'.", e)
+    }
+  val pinnedAddress =
+    addresses.firstOrNull(::isPublicRemoteAddress)
+      ?: throw IOException("Remote host '${originalUrl.host}' has no public address.")
+  return PinnedPublicUrl(originalUrl, pinnedAddress)
+}
+
+internal fun openPublicRemoteConnection(rawUrl: String): HttpsURLConnection {
+  val pinned = pinPublicRemoteUrl(rawUrl)
+  val original = pinned.originalUrl
+  val port = if (original.port == -1) 443 else original.port
+  val pinnedUrl =
+    URL(
+      original.protocol,
+      pinned.pinnedAddress.hostAddress,
+      port,
+      original.file,
+    )
+  val connection =
+    pinnedUrl.openConnection() as? HttpsURLConnection
+      ?: throw IOException("Remote URL does not support HTTPS.")
+  connection.instanceFollowRedirects = false
+  connection.connectTimeout = REMOTE_FETCH_CONNECT_TIMEOUT_MS
+  connection.readTimeout = REMOTE_FETCH_READ_TIMEOUT_MS
+  connection.setRequestProperty(
+    "Host",
+    if (port == 443) original.host else "${original.host}:$port",
+  )
+  connection.sslSocketFactory =
+    PinnedHttpsSocketFactory(original.host.lowercase(), pinned.pinnedAddress)
+  val defaultVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
+  connection.hostnameVerifier =
+    HostnameVerifier { _, session ->
+      defaultVerifier.verify(original.host, session)
+    }
+  return connection
+}
+
+internal fun fetchRemoteText(startUrl: String): String {
+  return fetchRemoteBytes(startUrl).toString(Charsets.UTF_8)
+}
+
+internal fun fetchRemoteBytes(startUrl: String): ByteArray {
+  var currentUrl = startUrl
+  repeat(MAX_REMOTE_REDIRECTS + 1) { redirectCount ->
+    val connection =
+      openPublicRemoteConnection(currentUrl)
+    connection.instanceFollowRedirects = false
+    connection.connectTimeout = REMOTE_FETCH_CONNECT_TIMEOUT_MS
+    connection.readTimeout = REMOTE_FETCH_READ_TIMEOUT_MS
+    connection.setRequestProperty("Accept", "text/plain, text/markdown, */*")
+
+    val status = connection.responseCode
+    if (status in 300..399) {
+      val location = connection.getHeaderField("Location")?.trim().orEmpty()
+      connection.disconnect()
+      require(location.isNotEmpty()) { "Remote server returned a redirect without a destination." }
+      require(redirectCount < MAX_REMOTE_REDIRECTS) { "Too many remote redirects." }
+      currentUrl =
+        validatePublicRemoteUrl(
+          URI(currentUrl).resolve(location).toString()
+        ).toString()
+      return@repeat
+    }
+    require(status in 200..299) { "Remote server returned HTTP $status." }
+    return connection.inputStream.use { it.readBytes() }
+  }
+  throw IOException("Too many remote redirects.")
+}
 
 enum class SkillSource(val sourceName: String) {
   BUILTIN("builtin"),
@@ -251,8 +481,24 @@ internal constructor(
     return withContext(Dispatchers.IO) {
       Log.d(TAG, "Validating skill from URL: $url")
 
-      // 1. Normalize the URL: remove trailing "/SKILL.md" or "/".
-      var normalizedUrl = url
+      // 1. Validate and normalize the URL. Remote skills are executed by the app and their
+      // instructions are prompt data, so only ordinary public HTTPS sources are accepted.
+      val parsedUrl =
+        try {
+          URL(url.trim())
+        } catch (e: Exception) {
+          throw IllegalArgumentException("Invalid skill URL.", e)
+        }
+      require(parsedUrl.protocol.equals("https", ignoreCase = true)) {
+        "Skill URLs must use HTTPS."
+      }
+      require(parsedUrl.host.isNotBlank()) { "Skill URL must include a host." }
+      require(parsedUrl.userInfo.isNullOrBlank()) {
+        "Skill URLs must not include credentials."
+      }
+      require(parsedUrl.ref.isNullOrBlank()) { "Skill URLs must not include fragments." }
+
+      var normalizedUrl = parsedUrl.toString()
       if (normalizedUrl.endsWith("/SKILL.md")) {
         normalizedUrl = normalizedUrl.dropLast("/SKILL.md".length)
       }
@@ -265,8 +511,7 @@ internal constructor(
       // 2. Read url/SKILL.md.
       val mdContent =
         try {
-          val connection = URL(skillMdUrl).openConnection()
-          InputStreamReader(connection.getInputStream()).use { reader -> reader.readText() }
+          fetchRemoteText(skillMdUrl)
         } catch (e: Exception) {
           Log.e(TAG, "Error fetching SKILL.md from $skillMdUrl", e)
           throw IOException("Failed to fetch SKILL.md: ${e.message}", e)
@@ -1513,16 +1758,25 @@ internal constructor(
       skillUrl: String = "",
       importDir: String = "",
     ): Pair<Skill?, List<String>> {
-      val parts = mdContent.split("---")
       val errors = mutableListOf<String>()
 
-      if (parts.size < 3) {
+      val normalizedContent = mdContent.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+      val frontmatterDelimiters =
+        Regex("(?m)^---[ \\t]*\\r?$").findAll(normalizedContent).take(2).toList()
+      if (
+        frontmatterDelimiters.size < 2 ||
+          frontmatterDelimiters[0].range.first != 0
+      ) {
         errors.add("Invalid format: Expected at least two '---' sections.")
         return Pair(null, errors)
       }
 
-      // Part 1: Header (index 1)
-      val header = parts[1].trim()
+      val header =
+        normalizedContent
+          .substring(frontmatterDelimiters[0].range.last + 1, frontmatterDelimiters[1].range.first)
+          .trim()
+      val instructions =
+        normalizedContent.substring(frontmatterDelimiters[1].range.last + 1).trim()
       var name: String? = null
       var description: String? = null
       var requireSecret = false
@@ -1544,8 +1798,15 @@ internal constructor(
           }
         } else {
           when {
-            trimmedLine.startsWith("require-secret:") ->
-              requireSecret = trimmedLine.substringAfter("require-secret:").trim().toBoolean()
+            trimmedLine.startsWith("require-secret:") -> {
+              val value = trimmedLine.substringAfter("require-secret:").trim()
+              val parsed = value.toBooleanStrictOrNull()
+              if (parsed == null) {
+                errors.add("Invalid 'require-secret' metadata: expected true or false.")
+              } else {
+                requireSecret = parsed
+              }
+            }
             trimmedLine.startsWith("require-secret-description:") ->
               requireSecretDescription =
                 trimmedLine.substringAfter("require-secret-description:").trim()
@@ -1561,9 +1822,22 @@ internal constructor(
       if (description.isNullOrEmpty()) {
         errors.add("Missing or empty 'description' in the header.")
       }
-
-      // Part 2: Instructions (index 2 onwards)
-      val instructions = parts.drop(2).joinToString("---").trim()
+      if (!homepage.isNullOrBlank()) {
+        val homepageUri =
+          try {
+            URI(homepage)
+          } catch (e: Exception) {
+            null
+          }
+        if (
+          homepageUri == null ||
+            !homepageUri.scheme.equals("https", ignoreCase = true) ||
+            homepageUri.host.isNullOrBlank() ||
+            !homepageUri.userInfo.isNullOrBlank()
+        ) {
+          errors.add("Invalid 'homepage' metadata: expected a credential-free HTTPS URL.")
+        }
+      }
 
       if (errors.isNotEmpty()) {
         return Pair(null, errors)

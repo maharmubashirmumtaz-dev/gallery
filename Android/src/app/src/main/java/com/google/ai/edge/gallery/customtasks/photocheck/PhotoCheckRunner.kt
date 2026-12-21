@@ -29,6 +29,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.google.ai.edge.gallery.common.HardwareUtils
 import com.google.ai.edge.gallery.common.openSafeInputStream
 import com.google.ai.edge.gallery.data.Accelerator
+import com.google.ai.edge.gallery.skills.openPublicRemoteConnection
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.framework.image.ByteBufferExtractor
 import com.google.mediapipe.tasks.core.BaseOptions
@@ -305,7 +306,7 @@ internal constructor(
     val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
     return runCatching {
         val conn =
-          URL(url).openConnection().apply {
+          openPublicRemoteConnection(url).apply {
             connectTimeout = DOWNLOAD_TIMEOUT_MS
             readTimeout = DOWNLOAD_TIMEOUT_MS
           }

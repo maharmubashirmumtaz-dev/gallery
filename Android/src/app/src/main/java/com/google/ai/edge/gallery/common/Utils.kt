@@ -45,6 +45,7 @@ import com.google.ai.edge.gallery.ButtonClickAction
 import com.google.ai.edge.gallery.GalleryAnalytics.logGalleryEvent
 import com.google.ai.edge.gallery.GalleryEvent
 import com.google.ai.edge.gallery.data.SAMPLE_RATE
+import com.google.ai.edge.gallery.skills.openPublicRemoteConnection
 import com.google.gson.Gson
 import java.io.File
 import java.io.FileInputStream
@@ -160,7 +161,7 @@ fun processLlmResponse(response: String): String {
 
 inline fun <reified T> getJsonResponse(url: String): JsonObjAndTextContent<T>? {
   try {
-    val connection = URL(url).openConnection() as HttpURLConnection
+    val connection = openPublicRemoteConnection(url)
     connection.requestMethod = "GET"
     connection.connect()
 

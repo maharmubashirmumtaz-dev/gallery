@@ -58,6 +58,7 @@ import com.google.ai.edge.gallery.data.KEY_MODEL_UNZIPPED_DIR
 import com.google.ai.edge.gallery.data.KEY_MODEL_URL
 import com.google.ai.edge.gallery.data.TMP_FILE_EXT
 import com.google.ai.edge.gallery.data.UNPACKED_FILE_EXT
+import com.google.ai.edge.gallery.skills.openPublicRemoteConnection
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
@@ -831,7 +832,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) :
     authorization: String?,
     rangeStart: Long,
   ): HttpURLConnection {
-    val connection = URL(url).openConnection() as HttpURLConnection
+    val connection = openPublicRemoteConnection(url)
     // URLConnection waits forever by default, so a stalled connection would hang the download.
     connection.connectTimeout = CONNECT_TIMEOUT_MS
     connection.readTimeout = READ_TIMEOUT_MS

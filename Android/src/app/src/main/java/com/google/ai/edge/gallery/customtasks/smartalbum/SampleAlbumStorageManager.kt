@@ -26,6 +26,7 @@ import com.google.ai.edge.gallery.common.getModelStorageDir
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.services.photolibrary.PhotoAsset
 import com.google.ai.edge.gallery.services.semanticretrieval.GemmaEmbeddingModelStore
+import com.google.ai.edge.gallery.skills.openPublicRemoteConnection
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -193,8 +194,7 @@ class SampleAlbumStorageManager(
       val tempZipFile = File.createTempFile("temp_samples_", ".zip", context.cacheDir)
       var connection: HttpURLConnection? = null
       try {
-        val downloadUrl = URL(url)
-        connection = downloadUrl.openConnection() as HttpURLConnection
+        connection = openPublicRemoteConnection(url)
         connection.connectTimeout = 30000
         connection.readTimeout = 30000
         connection.requestMethod = "GET"
