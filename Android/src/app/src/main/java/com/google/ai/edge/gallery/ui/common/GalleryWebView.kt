@@ -47,6 +47,7 @@ import com.google.ai.edge.gallery.common.LOCAL_URL_HOST
 import com.google.ai.edge.gallery.common.extractHttpsOrigin as extractCommonHttpsOrigin
 import com.google.ai.edge.gallery.common.getImportedSkillHost
 import com.google.ai.edge.gallery.common.isLocalAppAssetHost
+import com.google.ai.edge.gallery.skills.validatePublicRemoteUrl
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -59,7 +60,15 @@ private const val SKILLS_DIR_NAME = "skills"
 
 private fun isAllowedWebScheme(uri: Uri?): Boolean {
   val scheme = uri?.scheme?.lowercase()
-  return scheme == "https" || scheme == "http"
+  val host = uri?.host?.trim().orEmpty()
+  val userInfo = uri?.userInfo?.trim().orEmpty()
+  if (scheme != "https" || host.isEmpty() || userInfo.isNotEmpty()) return false
+  return try {
+    validatePublicRemoteUrl(uri.toString()).host.isNotBlank()
+  } catch (e: Exception) {
+    Log.w(TAG, "Blocked WebView URL because it is unsafe or private: $host", e)
+    false
+  }
 }
 
 /** URL validation rules shared by the Gallery skill WebViews. */
@@ -198,6 +207,10 @@ open class BaseGalleryWebViewClient(private val context: Context) : WebViewClien
     request: WebResourceRequest?,
   ): WebResourceResponse? {
     val url = request?.url ?: return super.shouldInterceptRequest(view, request)
+    if (!isAllowedWebScheme(url)) {
+      Log.w(TAG, "Blocked WebView resource with unsafe URL scheme or host")
+      return createNotFoundResponse()
+    }
     val origin = WebViewUrlPolicy.extractHttpsOrigin(url.toString())
     if (origin == LOCAL_URL_BASE) {
       val rawPath = url.path ?: return createNotFoundResponse()

@@ -68,6 +68,7 @@ import com.google.ai.edge.gallery.GalleryEvent
 import com.google.ai.edge.gallery.R
 import com.google.ai.edge.gallery.firebaseAnalytics
 import com.google.ai.edge.gallery.proto.McpAuth
+import com.google.ai.edge.gallery.skills.validatePublicRemoteUrl
 import java.net.URI
 
 private const val TAG = "AGAddMcpServerDialog"
@@ -367,9 +368,18 @@ private fun isMcpHostApproved(url: String): Boolean {
   return try {
     val uri = URI(url).normalize()
     val parsedHost = uri.host?.lowercase() ?: return false
-
-    APPROVED_MCP_HOSTS.any { allowed -> parsedHost == allowed || parsedHost.endsWith(".$allowed") }
+    if (uri.scheme?.equals("https", ignoreCase = true) != true) return false
+    if (!uri.userInfo.isNullOrBlank()) return false
+    if (
+      APPROVED_MCP_HOSTS.none { allowed ->
+        parsedHost == allowed || parsedHost.endsWith(".$allowed")
+      }
+    ) {
+      return false
+    }
+    validatePublicRemoteUrl(uri.toString())
+    true
   } catch (e: Exception) {
-    false // Invalid URI syntax
+    false
   }
 }

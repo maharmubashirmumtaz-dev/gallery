@@ -62,6 +62,19 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.google.ai.edge.gallery.skills.validatePublicRemoteUrl
+import java.net.URI
+
+private fun isSafePublicHttpsLink(link: String): Boolean =
+  try {
+    val uri = URI(link)
+    uri.scheme.equals("https", ignoreCase = true) &&
+      uri.host.isNotBlank() &&
+      uri.userInfo.isNullOrBlank() &&
+      validatePublicRemoteUrl(link).host.isNotBlank()
+  } catch (e: Exception) {
+    false
+  }
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity(), VirtualDevicePermissionsHost {
@@ -95,7 +108,7 @@ class MainActivity : ComponentActivity(), VirtualDevicePermissionsHost {
     // Convert FCM Console data extras to intent data for GalleryNavGraph to pick up
     intent.getStringExtra("deeplink")?.let { link ->
       Log.d(TAG, "onCreate: Found deeplink extra: $link")
-      if (link.startsWith("http://") || link.startsWith("https://")) {
+      if (isSafePublicHttpsLink(link)) {
         val browserIntent = Intent(Intent.ACTION_VIEW, link.toUri())
         startActivity(browserIntent)
       } else {
@@ -205,7 +218,7 @@ class MainActivity : ComponentActivity(), VirtualDevicePermissionsHost {
 
     intent.getStringExtra("deeplink")?.let { link ->
       Log.d(TAG, "onNewIntent: Found deeplink extra: $link")
-      if (link.startsWith("http://") || link.startsWith("https://")) {
+      if (isSafePublicHttpsLink(link)) {
         val browserIntent = Intent(Intent.ACTION_VIEW, link.toUri())
         startActivity(browserIntent)
       } else {
