@@ -75,6 +75,30 @@ For users without Google Play access, install the apk from the [**latest release
 
 Check out the [development notes](DEVELOPMENT.md) for instructions about how to build the app locally.
 
+### Copilot CLI in Termux
+
+To install and start Copilot CLI on Android from Termux:
+
+```bash
+bash scripts/copilot-termux.sh
+```
+
+The launcher installs the required Termux packages and npm CLI, sets a usable
+terminal type, and starts Copilot in interactive mode. If authentication is
+needed, run `copilot login --device-code` in Termux.
+
+### Security and error autopilot
+
+Run repository-local security and error repair in autopilot mode with assisted
+tool approval:
+
+```bash
+bash scripts/security-autopilot.sh
+```
+
+The runner is limited to five autopilot continuations and uses Copilot's
+sandbox. It does not commit, push, merge, or delete directories.
+
 ## 🤝 Feedback
 
 This is an **experimental Beta release**, and your input is crucial!
